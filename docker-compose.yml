@@ -1,0 +1,116 @@
+version: '3.8'
+
+services:
+  # PostgreSQL Database
+  postgres:
+    image: postgres:15-alpine
+    container_name: codecollab-postgres
+    environment:
+      POSTGRES_USER: codecollab
+      POSTGRES_PASSWORD: codecollab123
+      POSTGRES_DB: codecollab_db
+      POSTGRES_MULTIPLE_DATABASES: codecollab_db
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U codecollab -d codecollab_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Redis (for caching and Pub/Sub)
+  redis:
+    image: redis:7-alpine
+    container_name: codecollab-redis
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # RabbitMQ (Message Queue)
+  rabbitmq:
+    image: rabbitmq:3-management-alpine
+    container_name: codecollab-rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: codecollab
+      RABBITMQ_DEFAULT_PASS: codecollab123
+    ports:
+      - "5672:5672"   # RabbitMQ main port
+      - "15672:15672" # Management UI
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # User Service
+  user-service:
+    build: ./user-service
+    container_name: codecollab-user-service
+    ports:
+      - "8001:8000"
+    environment:
+      DATABASE_URL: postgresql://codecollab:codecollab123@postgres:5432/codecollab_db
+      REDIS_URL: redis://redis:6379
+      SECRET_KEY: your-secret-key-change-in-production
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes:
+      - ./user-service:/app
+
+  # Code Service (Moved UP to be inside 'services')
+  code-service:
+    build: ./code-service
+    container_name: codecollab-code-service
+    ports:
+      - "8002:8000"
+    environment:
+      DATABASE_URL: postgresql://codecollab:codecollab123@postgres:5432/codecollab_db
+      REDIS_URL: redis://redis:6379
+      RABBITMQ_URL: amqp://codecollab:codecollab123@rabbitmq:5672/
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    volumes:
+      - ./code-service:/app
+
+  # Review Service
+  review-service:
+    build: ./review-service
+    container_name: codecollab-review-service
+    ports:
+      - "8003:8000"
+    environment:
+      DATABASE_URL: postgresql://codecollab:codecollab123@postgres:5432/codecollab_db
+      REDIS_URL: redis://redis:6379
+      RABBITMQ_URL: amqp://codecollab:codecollab123@rabbitmq:5672/
+      CODE_SERVICE_URL: http://code-service:8000
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    volumes:
+      - ./review-service:/app
+
+# Volumes and Networks defined at the end
+volumes:
+  postgres_data:
+
+networks:
+  default:
+    name: codecollab-network
